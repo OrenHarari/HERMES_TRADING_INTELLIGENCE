@@ -8,7 +8,7 @@ import yfinance as yf
 
 SYMBOLS = ["AMD", "MSFT"]
 TIMEFRAMES = ["5m", "15m"]
-LOOKBACK_DAYS = 5
+LOOKBACK_DAYS = 30
 
 
 def _normalize(df: pd.DataFrame) -> pd.DataFrame:
