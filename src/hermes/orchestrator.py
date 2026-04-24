@@ -1,49 +1,53 @@
-"""Adaptive Orchestration Policy (policy, not doctrine) — thin stub for MVP.
-
-This is the ONLY module allowed to import both hermes.sequence and hermes.amd.
-The Master controller must call classifiers only through this module.
-
-Behavior in MVP:
-- Calls both classifiers, records both reads (even if both are None), and
-  emits a `classifier_alignment` tag consistent with §2.1 of the spec.
-- Never vetoes an entry. Classifiers tag, they do not gate (spec §C1 / MVP rule).
-"""
+"""Deterministic signal orchestrator for sequence + AMD (MVP)."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Optional
 
 from hermes import amd as amd_mod
 from hermes import sequence as seq_mod
 
 
-@dataclass(frozen=True)
-class OrchestratorRead:
-    sequence_state: Optional[str]
-    sequence_confidence: Optional[str]
-    amd_state: Optional[str]
-    amd_confidence: Optional[str]
-    alignment: str  # "agree" | "disagree" | "one_silent" | "both_silent"
+def _clamp01(value: float) -> float:
+    return max(0.0, min(1.0, float(value)))
 
 
-def _alignment(seq: Optional[object], amd: Optional[object]) -> str:
-    if seq is None and amd is None:
-        return "both_silent"
-    if seq is None or amd is None:
-        return "one_silent"
-    # MVP: with classifiers returning None, we never reach agree/disagree logic.
-    # Future hook-in point: compare directional bias extracted from seq and amd.
-    return "agree"
+def _to_float(value: object, default: float = 0.5) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
-def classify(bars=None, context: Optional[dict] = None) -> OrchestratorRead:
+def _extract_sequence_value(seq_read: object) -> float:
+    if seq_read is None:
+        return 0.5
+    if isinstance(seq_read, dict):
+        return _clamp01(_to_float(seq_read.get("sequence_value"), default=0.5))
+    return _clamp01(_to_float(getattr(seq_read, "sequence_value", 0.5), default=0.5))
+
+
+def _extract_amd_value(amd_read: object) -> float:
+    if amd_read is None:
+        return 0.5
+    if isinstance(amd_read, dict):
+        return _clamp01(_to_float(amd_read.get("amd_value"), default=0.5))
+    return _clamp01(_to_float(getattr(amd_read, "amd_value", 0.5), default=0.5))
+
+
+def classify(bars=None, context: Optional[dict] = None) -> dict:
     seq = seq_mod.classify(bars=bars, context=context)
     amd = amd_mod.classify(bars=bars, context=context)
-    return OrchestratorRead(
-        sequence_state=seq.state if seq else None,
-        sequence_confidence=seq.confidence if seq else None,
-        amd_state=amd.state if amd else None,
-        amd_confidence=amd.confidence if amd else None,
-        alignment=_alignment(seq, amd),
+    sequence_value = _extract_sequence_value(seq)
+    amd_value = _extract_amd_value(amd)
+    agreement = _clamp01(1.0 - abs(sequence_value - amd_value))
+    combined_value = _clamp01(
+        ((0.5 * sequence_value) + (0.5 * amd_value)) *
+        (0.5 + (0.5 * agreement))
     )
+    return {
+        "sequence_value": sequence_value,
+        "amd_value": amd_value,
+        "combined_value": combined_value,
+        "agreement": agreement,
+    }
